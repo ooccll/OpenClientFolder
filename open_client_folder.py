@@ -24,6 +24,7 @@ class PathTable(tk.Frame):
     TEXT_MAX_WIDTH = 340
     PATH_MIN_WIDTH = 260
     PATH_PREFERRED_WIDTH = 360
+    HEADER_RESIZE_HITBOX = 5
 
     def __init__(self, master, open_path_callback):
         super().__init__(master)
@@ -35,6 +36,10 @@ class PathTable(tk.Frame):
         self.hover_cell = None
         self.selection_tip = None
         self.selection_tip_label = None
+        self.manual_column_widths = {}
+        self.dragging_column = None
+        self.drag_start_x = 0
+        self.drag_start_width = 0
 
         self.body_font = tkfont.Font(family="Microsoft YaHei UI", size=12)
         self.header_font = tkfont.Font(family="Microsoft YaHei UI", size=12, weight="bold")
@@ -61,6 +66,11 @@ class PathTable(tk.Frame):
         self.header_canvas.configure(xscrollcommand=self.hbar.set)
 
         self.header_canvas.bind("<Configure>", self._on_configure)
+        self.header_canvas.bind("<Motion>", self._on_header_motion)
+        self.header_canvas.bind("<Button-1>", self._on_header_press)
+        self.header_canvas.bind("<B1-Motion>", self._on_header_drag)
+        self.header_canvas.bind("<ButtonRelease-1>", self._on_header_release)
+        self.header_canvas.bind("<Leave>", self._on_header_leave)
         self.body_canvas.bind("<Configure>", self._on_configure)
         self.body_canvas.bind("<Button-1>", self._on_click)
         self.body_canvas.bind("<Double-1>", self._on_double_click)
@@ -79,6 +89,8 @@ class PathTable(tk.Frame):
         self.rows = rows
         self.selected_cell = None
         self.hover_cell = None
+        self.manual_column_widths.clear()
+        self.dragging_column = None
         self.body_canvas.yview_moveto(0)
         self.body_canvas.xview_moveto(0)
         self.header_canvas.xview_moveto(0)
@@ -105,6 +117,50 @@ class PathTable(tk.Frame):
     def _on_shift_mousewheel(self, event):
         self._xview("scroll", int(-1 * (event.delta / 120)), "units")
         return "break"
+
+    def _on_header_motion(self, event):
+        if self.dragging_column is not None:
+            return
+        if self._column_resize_at(event.x) is None:
+            self.header_canvas.configure(cursor="")
+        else:
+            self.header_canvas.configure(cursor="sb_h_double_arrow")
+
+    def _on_header_press(self, event):
+        col_idx = self._column_resize_at(event.x)
+        if col_idx is None:
+            return
+
+        self.dragging_column = col_idx
+        self.drag_start_x = self.header_canvas.canvasx(event.x)
+        self.drag_start_width = self.column_widths[col_idx]
+        self.header_canvas.configure(cursor="sb_h_double_arrow")
+        self._hide_selection_tip()
+        return "break"
+
+    def _on_header_drag(self, event):
+        if self.dragging_column is None:
+            return
+
+        col_idx = self.dragging_column
+        delta = self.header_canvas.canvasx(event.x) - self.drag_start_x
+        width = max(self._column_min_width(col_idx), int(self.drag_start_width + delta))
+        self.column_widths[col_idx] = width
+        self.manual_column_widths[self.columns[col_idx]["key"]] = width
+        self._draw_header()
+        self._draw_body()
+        return "break"
+
+    def _on_header_release(self, event):
+        if self.dragging_column is not None:
+            self.dragging_column = None
+            self._update_selection_tip()
+        self._on_header_motion(event)
+        return "break"
+
+    def _on_header_leave(self, _event):
+        if self.dragging_column is None:
+            self.header_canvas.configure(cursor="")
 
     def _move_selection(self, row_delta, col_delta):
         if not self.rows or not self.column_widths:
@@ -186,6 +242,18 @@ class PathTable(tk.Frame):
             pos += width
         return None
 
+    def _column_resize_at(self, x):
+        if not self.column_widths:
+            return None
+
+        canvas_x = self.header_canvas.canvasx(x)
+        pos = 0
+        for idx, width in enumerate(self.column_widths):
+            pos += width
+            if abs(canvas_x - pos) <= self.HEADER_RESIZE_HITBOX:
+                return idx
+        return None
+
     def _redraw(self):
         self._calculate_column_widths()
         self._draw_header()
@@ -202,21 +270,32 @@ class PathTable(tk.Frame):
             full_width = self._full_column_width(col_idx, col["header"])
             header_width = self.header_font.measure(col["header"]) + self.PAD_X * 2
             if kind == "path":
-                widths.append(max(self.PATH_PREFERRED_WIDTH, header_width))
-                min_widths.append(max(self.PATH_MIN_WIDTH, header_width))
+                auto_width = max(self.PATH_PREFERRED_WIDTH, header_width)
+                min_width = max(self.PATH_MIN_WIDTH, header_width)
+                widths.append(auto_width)
+                min_widths.append(min_width)
                 full_widths.append(max(full_width, header_width))
-                path_indices.append(col_idx)
             elif col.get("key") == "desc":
-                preferred_width = min(full_width, self.TEXT_MAX_WIDTH)
-                widths.append(preferred_width)
-                min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
+                auto_width = min(full_width, self.TEXT_MAX_WIDTH)
+                min_width = min(auto_width, self.TEXT_MIN_WIDTH)
+                widths.append(auto_width)
+                min_widths.append(min_width)
                 full_widths.append(full_width)
-                text_indices.append(col_idx)
             else:
-                preferred_width = min(full_width, self.TEXT_MAX_WIDTH)
-                widths.append(preferred_width)
-                min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
+                auto_width = min(full_width, self.TEXT_MAX_WIDTH)
+                min_width = min(auto_width, self.TEXT_MIN_WIDTH)
+                widths.append(auto_width)
+                min_widths.append(min_width)
                 full_widths.append(full_width)
+
+            manual_width = self.manual_column_widths.get(col["key"])
+            if manual_width is not None:
+                widths[col_idx] = max(manual_width, min_widths[col_idx])
+                continue
+
+            if kind == "path":
+                path_indices.append(col_idx)
+            else:
                 text_indices.append(col_idx)
 
         viewport_width = max(self.body_canvas.winfo_width(), 1)
@@ -229,6 +308,15 @@ class PathTable(tk.Frame):
             self._distribute_extra_width(widths, full_widths, delta)
 
         self.column_widths = widths
+
+    def _column_min_width(self, col_idx):
+        col = self.columns[col_idx]
+        header_width = self.header_font.measure(col["header"]) + self.PAD_X * 2
+        if col.get("kind") == "path":
+            return max(self.PATH_MIN_WIDTH, header_width)
+
+        auto_width = min(self._full_column_width(col_idx, col["header"]), self.TEXT_MAX_WIDTH)
+        return min(auto_width, self.TEXT_MIN_WIDTH)
 
     def _full_column_width(self, col_idx, header):
         max_width = self.header_font.measure(header) + self.PAD_X * 2
