@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk, filedialog, messagebox
 import openpyxl
 
@@ -14,69 +15,388 @@ else:
 CONFIG_FILE = os.path.join(_APP_DIR, "config.json")
 
 
-class ToolTip:
-    def __init__(self, treeview, text_func):
-        self.treeview = treeview
-        self.text_func = text_func
-        self.tip_window = None
-        self._current_row = None
-        treeview.bind("<Motion>", self._on_motion)
-        treeview.bind("<Leave>", self._on_leave)
-        treeview.bind("<ButtonPress-1>", self._on_click)
+class PathTable(tk.Frame):
+    HEADER_HEIGHT = 34
+    ROW_HEIGHT = 30
+    PAD_X = 8
+    DESC_MIN_WIDTH = 100
+    TEXT_MIN_WIDTH = 160
+    TEXT_MAX_WIDTH = 340
+    PATH_MIN_WIDTH = 260
+    PATH_PREFERRED_WIDTH = 360
 
-    def _on_motion(self, event):
-        row_id = self.treeview.identify_row(event.y)
-        if row_id == self._current_row:
-            return  # 同一行，不重新显示
-        self._hide(None)
-        if row_id:
-            text = self.text_func(row_id)
-            if text:
-                self._show(event, text, row_id)
-            else:
-                self._current_row = None
-        else:
-            self._current_row = None
+    def __init__(self, master, open_path_callback):
+        super().__init__(master)
+        self.open_path_callback = open_path_callback
+        self.columns = []
+        self.rows = []
+        self.column_widths = []
+        self.selected_cell = None
+        self.hover_cell = None
+        self.selection_tip = None
+        self.selection_tip_label = None
 
-    def _on_leave(self, _event):
-        self._hide(None)
-        self._current_row = None
+        self.body_font = tkfont.Font(family="Microsoft YaHei UI", size=12)
+        self.header_font = tkfont.Font(family="Microsoft YaHei UI", size=12, weight="bold")
+
+        self.header_canvas = tk.Canvas(
+            self, height=self.HEADER_HEIGHT, highlightthickness=0,
+            background="#F0F0F0"
+        )
+        self.body_canvas = tk.Canvas(self, highlightthickness=0, background="white")
+        self.vbar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._yview)
+        self.hbar = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._xview)
+
+        self.header_canvas.grid(row=0, column=0, sticky="ew")
+        self.body_canvas.grid(row=1, column=0, sticky="nsew")
+        self.vbar.grid(row=1, column=1, sticky="ns")
+        self.hbar.grid(row=2, column=0, sticky="ew")
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+
+        self.body_canvas.configure(
+            yscrollcommand=self.vbar.set,
+            xscrollcommand=self.hbar.set,
+        )
+        self.header_canvas.configure(xscrollcommand=self.hbar.set)
+
+        self.header_canvas.bind("<Configure>", self._on_configure)
+        self.body_canvas.bind("<Configure>", self._on_configure)
+        self.body_canvas.bind("<Button-1>", self._on_click)
+        self.body_canvas.bind("<Double-1>", self._on_double_click)
+        self.body_canvas.bind("<Motion>", self._on_motion)
+        self.body_canvas.bind("<Leave>", self._on_leave)
+        self.body_canvas.bind("<MouseWheel>", self._on_mousewheel)
+        self.body_canvas.bind("<Shift-MouseWheel>", self._on_shift_mousewheel)
+
+    def set_data(self, columns, rows):
+        self._hide_selection_tip()
+        self.columns = columns
+        self.rows = rows
+        self.selected_cell = None
+        self.hover_cell = None
+        self.body_canvas.yview_moveto(0)
+        self.body_canvas.xview_moveto(0)
+        self.header_canvas.xview_moveto(0)
+        self._redraw()
+
+    def _on_configure(self, _event=None):
+        self._redraw()
+        self._update_selection_tip()
+
+    def _xview(self, *args):
+        self.header_canvas.xview(*args)
+        self.body_canvas.xview(*args)
+        self._update_selection_tip()
+
+    def _yview(self, *args):
+        self.body_canvas.yview(*args)
+        self._update_selection_tip()
+
+    def _on_mousewheel(self, event):
+        self.body_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        self._update_selection_tip()
+        return "break"
+
+    def _on_shift_mousewheel(self, event):
+        self._xview("scroll", int(-1 * (event.delta / 120)), "units")
+        return "break"
 
     def _on_click(self, event):
-        row_id = self.treeview.identify_row(event.y)
-        if row_id:
-            text = self.text_func(row_id)
-            if text:
-                self._hide(None)
-                self._show(event, text, row_id)
-                return
-        self._hide(None)
-        self._current_row = None
+        row_idx = self._row_at(event.y)
+        col_idx = self._column_at(event.x)
+        self.body_canvas.focus_set()
+        if row_idx is None or col_idx is None:
+            self.selected_cell = None
+        else:
+            self.selected_cell = (row_idx, col_idx)
+        self._draw_body()
+        self._update_selection_tip()
 
-    def _show(self, event, text, row_id):
-        root = self.treeview.winfo_toplevel()
-        rx = root.winfo_rootx()
-        ry = root.winfo_rooty()
-        rw = root.winfo_width()
-        rh = root.winfo_height()
-        x = rx + rw - 410
-        y = ry + rh
-        self.tip_window = tw = tk.Toplevel(self.treeview)
-        tw.wm_overrideredirect(True)
-        tw.wm_geometry(f"+{x}+{y}")
-        tw.attributes("-topmost", True)
-        lbl = tk.Label(
-            tw, text=text, justify=tk.LEFT, background="#ffffe0",
-            relief=tk.SOLID, borderwidth=1, font=("Microsoft YaHei UI", 12),
-            padx=6, pady=4, wraplength=400,
+    def _on_double_click(self, event):
+        row_idx = self._row_at(event.y)
+        col_idx = self._column_at(event.x)
+        if row_idx is None or col_idx is None:
+            return
+
+        self.selected_cell = (row_idx, col_idx)
+        self._draw_body()
+        self._update_selection_tip()
+
+        cell = self.rows[row_idx]["cells"][col_idx]
+        if cell.get("kind") != "path":
+            return
+
+        full_path = cell.get("full_path", "")
+        if full_path:
+            self.open_path_callback(full_path)
+
+    def _on_motion(self, event):
+        row_idx = self._row_at(event.y)
+        col_idx = self._column_at(event.x)
+        hover_cell = (row_idx, col_idx) if row_idx is not None and col_idx is not None else None
+        if hover_cell != self.hover_cell:
+            self.hover_cell = hover_cell
+            self._draw_body()
+
+    def _on_leave(self, _event):
+        if self.hover_cell is not None:
+            self.hover_cell = None
+            self._draw_body()
+
+    def _row_at(self, y):
+        canvas_y = self.body_canvas.canvasy(y)
+        row_idx = int(canvas_y // self.ROW_HEIGHT)
+        if 0 <= row_idx < len(self.rows):
+            return row_idx
+        return None
+
+    def _column_at(self, x):
+        canvas_x = self.body_canvas.canvasx(x)
+        pos = 0
+        for idx, width in enumerate(self.column_widths):
+            if pos <= canvas_x < pos + width:
+                return idx
+            pos += width
+        return None
+
+    def _redraw(self):
+        self._calculate_column_widths()
+        self._draw_header()
+        self._draw_body()
+
+    def _calculate_column_widths(self):
+        widths = []
+        min_widths = []
+        text_indices = []
+        path_indices = []
+        for col_idx, col in enumerate(self.columns):
+            kind = col.get("kind")
+            header_width = self.header_font.measure(col["header"]) + self.PAD_X * 2
+            if kind == "path":
+                widths.append(max(self.PATH_PREFERRED_WIDTH, header_width))
+                min_widths.append(max(self.PATH_MIN_WIDTH, header_width))
+                path_indices.append(col_idx)
+            elif col.get("key") == "desc":
+                max_width = header_width
+                for row in self.rows:
+                    max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
+                widths.append(max(self.DESC_MIN_WIDTH, max_width))
+                min_widths.append(self.DESC_MIN_WIDTH)
+            else:
+                max_width = header_width
+                for row in self.rows:
+                    max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
+                widths.append(max(self.TEXT_MIN_WIDTH, min(max_width, self.TEXT_MAX_WIDTH)))
+                min_widths.append(max(self.TEXT_MIN_WIDTH, header_width))
+                text_indices.append(col_idx)
+
+        viewport_width = max(self.body_canvas.winfo_width(), 1)
+        delta = viewport_width - sum(widths)
+        if delta < 0:
+            deficit = -delta
+            deficit = self._shrink_widths(widths, min_widths, text_indices, deficit)
+            self._shrink_widths(widths, min_widths, path_indices, deficit)
+        elif delta > 0 and widths:
+            add = delta // len(widths)
+            for idx in range(len(widths)):
+                widths[idx] += add
+            widths[-1] += delta - add * len(widths)
+
+        self.column_widths = widths
+
+    @staticmethod
+    def _shrink_widths(widths, min_widths, indices, deficit):
+        while deficit > 0:
+            adjustable = [idx for idx in indices if widths[idx] > min_widths[idx]]
+            if not adjustable:
+                break
+
+            share = max(1, (deficit + len(adjustable) - 1) // len(adjustable))
+            changed = 0
+            for idx in adjustable:
+                shrink = min(widths[idx] - min_widths[idx], share)
+                widths[idx] -= shrink
+                deficit -= shrink
+                changed += shrink
+                if deficit <= 0:
+                    break
+            if changed == 0:
+                break
+        return deficit
+
+    def _draw_header(self):
+        self.header_canvas.delete("all")
+        total_width = max(sum(self.column_widths), self.header_canvas.winfo_width())
+        self.header_canvas.configure(scrollregion=(0, 0, total_width, self.HEADER_HEIGHT))
+
+        x = 0
+        for col, width in zip(self.columns, self.column_widths):
+            self.header_canvas.create_rectangle(
+                x, 0, x + width, self.HEADER_HEIGHT,
+                fill="#F0F0F0", outline="#D0D0D0"
+            )
+            text = self._ellipsize(col["header"], width - self.PAD_X * 2, self.header_font)
+            self.header_canvas.create_text(
+                x + self.PAD_X, self.HEADER_HEIGHT // 2,
+                text=text, anchor="w", fill="#222222", font=self.header_font
+            )
+            x += width
+
+    def _draw_body(self):
+        self.body_canvas.delete("all")
+        total_width = max(sum(self.column_widths), self.body_canvas.winfo_width())
+        total_height = max(len(self.rows) * self.ROW_HEIGHT, self.body_canvas.winfo_height())
+        self.body_canvas.configure(scrollregion=(0, 0, total_width, total_height))
+
+        y = 0
+        for row_idx, row in enumerate(self.rows):
+            bg = "#E8F1FF" if self._is_selected_row(row_idx) else ("#F5F5F5" if row_idx % 2 else "white")
+            self.body_canvas.create_rectangle(
+                0, y, total_width, y + self.ROW_HEIGHT,
+                fill=bg, outline="#E0E0E0"
+            )
+
+            x = 0
+            for col_idx, (cell, width) in enumerate(zip(row["cells"], self.column_widths)):
+                self.body_canvas.create_line(x, y, x, y + self.ROW_HEIGHT, fill="#E0E0E0")
+                fill = self._cell_color(cell)
+                text = self._ellipsize(
+                    cell.get("text", ""),
+                    width - self.PAD_X * 2,
+                    self.body_font,
+                )
+                self.body_canvas.create_text(
+                    x + self.PAD_X, y + self.ROW_HEIGHT // 2,
+                    text=text, anchor="w", fill=fill, font=self.body_font
+                )
+                x += width
+            self.body_canvas.create_line(x, y, x, y + self.ROW_HEIGHT, fill="#E0E0E0")
+            y += self.ROW_HEIGHT
+
+        if self.hover_cell and self.hover_cell != self.selected_cell:
+            self._draw_cell_border(self.hover_cell, "#5BA7FF", 2)
+        if self.selected_cell:
+            self._draw_cell_border(self.selected_cell, "#0B5CAD", 3)
+
+    def _is_selected_row(self, row_idx):
+        return self.selected_cell is not None and self.selected_cell[0] == row_idx
+
+    def _draw_cell_border(self, cell_pos, color, width):
+        row_idx, col_idx = cell_pos
+        if not (0 <= row_idx < len(self.rows)) or not (0 <= col_idx < len(self.column_widths)):
+            return
+
+        x1 = sum(self.column_widths[:col_idx])
+        y1 = row_idx * self.ROW_HEIGHT
+        x2 = x1 + self.column_widths[col_idx]
+        y2 = y1 + self.ROW_HEIGHT
+        inset = max(1, width // 2)
+        self.body_canvas.create_rectangle(
+            x1 + inset, y1 + inset,
+            x2 - inset, y2 - inset,
+            outline=color, width=width,
         )
-        lbl.pack()
-        self._current_row = row_id
 
-    def _hide(self, _event):
-        if self.tip_window:
-            self.tip_window.destroy()
-            self.tip_window = None
+    def _update_selection_tip(self):
+        if not self.selected_cell:
+            self._hide_selection_tip()
+            return
+
+        row_idx, col_idx = self.selected_cell
+        if not (0 <= row_idx < len(self.rows)) or not (0 <= col_idx < len(self.column_widths)):
+            self._hide_selection_tip()
+            return
+
+        cell = self.rows[row_idx]["cells"][col_idx]
+        text = cell.get("text", "")
+        if not text or self.body_font.measure(text) <= self.column_widths[col_idx] - self.PAD_X * 2:
+            self._hide_selection_tip()
+            return
+
+        cell_rect = self._cell_canvas_rect(row_idx, col_idx)
+        if not self._is_rect_visible(cell_rect):
+            self._hide_selection_tip()
+            return
+
+        x1, _y1, _x2, y2 = cell_rect
+        view_x = self.body_canvas.canvasx(0)
+        view_y = self.body_canvas.canvasy(0)
+        tip_x = int(self.body_canvas.winfo_rootx() + x1 - view_x)
+        tip_y = int(self.body_canvas.winfo_rooty() + y2 - view_y + 4)
+        wraplength = max(240, min(900, self.winfo_screenwidth() - tip_x - 40))
+
+        if self.selection_tip is None:
+            self.selection_tip = tk.Toplevel(self.body_canvas)
+            self.selection_tip.wm_overrideredirect(True)
+            self.selection_tip.attributes("-topmost", True)
+            self.selection_tip_label = tk.Label(
+                self.selection_tip,
+                justify=tk.LEFT,
+                background="#FFFFE8",
+                foreground="#222222",
+                relief=tk.SOLID,
+                borderwidth=1,
+                font=("Microsoft YaHei UI", 12),
+                padx=8,
+                pady=5,
+            )
+            self.selection_tip_label.pack()
+
+        self.selection_tip_label.configure(
+            text=text,
+            wraplength=wraplength,
+            foreground=self._cell_color(cell),
+        )
+        self.selection_tip.wm_geometry(f"+{tip_x}+{tip_y}")
+
+    def _hide_selection_tip(self):
+        if self.selection_tip is not None:
+            self.selection_tip.destroy()
+            self.selection_tip = None
+            self.selection_tip_label = None
+
+    def _cell_canvas_rect(self, row_idx, col_idx):
+        x1 = sum(self.column_widths[:col_idx])
+        y1 = row_idx * self.ROW_HEIGHT
+        return (x1, y1, x1 + self.column_widths[col_idx], y1 + self.ROW_HEIGHT)
+
+    def _is_rect_visible(self, rect):
+        x1, y1, x2, y2 = rect
+        view_x1 = self.body_canvas.canvasx(0)
+        view_y1 = self.body_canvas.canvasy(0)
+        view_x2 = view_x1 + self.body_canvas.winfo_width()
+        view_y2 = view_y1 + self.body_canvas.winfo_height()
+        return x2 > view_x1 and x1 < view_x2 and y2 > view_y1 and y1 < view_y2
+
+    @staticmethod
+    def _cell_color(cell):
+        if cell.get("kind") != "path" or not cell.get("full_path"):
+            return "#222222"
+        return "#228B22" if cell.get("exists") else "#CC0000"
+
+    @staticmethod
+    def _ellipsize(text, max_width, font, tail=False):
+        if not text or max_width <= 0:
+            return ""
+        if font.measure(text) <= max_width:
+            return text
+
+        ellipsis = "..."
+        if font.measure(ellipsis) > max_width:
+            return ""
+
+        lo, hi = 0, len(text)
+        best = ""
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            candidate = (ellipsis + text[-mid:]) if tail and mid else (text[:mid] + ellipsis)
+            if font.measure(candidate) <= max_width:
+                best = candidate
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return best or ellipsis
 
 
 class App(tk.Tk):
@@ -86,8 +406,6 @@ class App(tk.Tk):
         self.minsize(800, 400)
 
         self.base_path = ""
-        self.tooltip_data = {}
-        self.path_data = []
 
         self._build_ui()
         self._load_config()
@@ -110,39 +428,8 @@ class App(tk.Tk):
         ttk.Button(top, text="浏览...", command=self._browse).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="加载", command=self._load).pack(side=tk.LEFT, padx=2)
 
-        style = ttk.Style()
-        style.configure("Treeview", font=("Microsoft YaHei UI", 12), rowheight=30)
-        style.configure("Treeview.Heading", font=("Microsoft YaHei UI", 12, "bold"))
-
-        cols = ("desc", "dx_path", "vk_path", "dx_status", "vk_status")
-        self.tree = ttk.Treeview(self, columns=cols, show="headings", selectmode="browse")
-        self.tree.heading("desc", text="描述")
-        self.tree.heading("dx_path", text="DX路径")
-        self.tree.heading("vk_path", text="VK路径")
-        self.tree.heading("dx_status", text="DX状态")
-        self.tree.heading("vk_status", text="VK状态")
-        self.tree.column("desc", width=120, minwidth=80, stretch=False)
-        self.tree.column("dx_path", width=400, minwidth=150)
-        self.tree.column("vk_path", width=400, minwidth=150)
-        self.tree.column("dx_status", width=70, minwidth=60, anchor=tk.CENTER, stretch=False)
-        self.tree.column("vk_status", width=70, minwidth=60, anchor=tk.CENTER, stretch=False)
-
-        self.tree.tag_configure("exists", foreground="#228B22")
-        self.tree.tag_configure("notexist", foreground="#CC0000")
-        self.tree.tag_configure("exists_odd", foreground="#228B22", background="#F5F5F5")
-        self.tree.tag_configure("notexist_odd", foreground="#CC0000", background="#F5F5F5")
-        self.tree.tag_configure("mixed", foreground="#228B22")
-        self.tree.tag_configure("mixed_odd", foreground="#228B22", background="#F5F5F5")
-        self.tree.tag_configure("mixed_notexist", foreground="#CC0000")
-        self.tree.tag_configure("mixed_notexist_odd", foreground="#CC0000", background="#F5F5F5")
-
-        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=6, pady=6)
-
-        self.tree.bind("<Double-1>", self._on_double_click)
-        self.tree.bind("<Return>", self._on_double_click)
-        self.bind("<Configure>", self._on_resize)
-
-        self.tooltip = ToolTip(self.tree, self._get_tooltip_text)
+        self.table = PathTable(self, self._open_path)
+        self.table.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
 
     def _load_config(self):
         if os.path.isfile(CONFIG_FILE):
@@ -186,14 +473,16 @@ class App(tk.Tk):
             messagebox.showerror("错误", f"读取文件失败：{e}")
             return
 
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        self.tooltip_data.clear()
-        self.path_data.clear()
-
         ws = wb[wb.sheetnames[0]]
         rows = list(ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=ws.max_column, values_only=False))
 
+        columns, table_rows = self._parse_rows(rows)
+        self.table.set_data(columns, table_rows)
+
+        wb.close()
+        self._save_config()
+
+    def _parse_rows(self, rows):
         self.base_path = ""
         if rows:
             a1_val = str(rows[0][0].value or "")
@@ -201,109 +490,117 @@ class App(tk.Tk):
             if m:
                 self.base_path = m.group(1).rstrip("\\") + "\\"
 
-        # 按描述分组，收集每组的DX和VK完整路径列表
-        groups = {}  # desc -> {"dx_paths": [...], "vk_paths": [...], "note": str}
+        columns = self._build_columns(rows)
+        data_columns = columns[1:]
+
+        # 按描述分组，保留原有同名描述合并行为。
+        groups = {}
         group_order = []
         for row_idx in range(2, len(rows)):
             row = rows[row_idx]
             desc = str(row[0].value or "").strip() if row[0].value else ""
-            if not desc and not any(c.value for c in row[1:]):
+            if not self._row_has_content(row, columns):
                 continue
 
-            note = str(row[3].value or "").strip() if len(row) > 3 and row[3].value else ""
+            group_key = desc if desc else f"__row_{row_idx}"
+            if group_key not in groups:
+                groups[group_key] = {
+                    "desc": desc,
+                    "path_values": {col["key"]: [] for col in data_columns if col["kind"] == "path"},
+                    "text_values": {col["key"]: "" for col in data_columns if col["kind"] == "text"},
+                }
+                group_order.append(group_key)
 
-            if desc not in groups:
-                groups[desc] = {"dx_paths": [], "vk_paths": [], "note": note}
-                group_order.append(desc)
-
-            for col_idx, type_name in [(1, "dx_paths"), (2, "vk_paths")]:
+            group = groups[group_key]
+            for col in data_columns:
+                col_idx = col["source_col"]
                 if col_idx >= len(row):
                     continue
                 cell_val = str(row[col_idx].value or "").strip() if row[col_idx].value else ""
                 if not cell_val:
                     continue
-                rel_paths = self._extract_paths(cell_val)
-                for rp in rel_paths:
-                    full_path = self._join_path(self.base_path, rp)
-                    groups[desc][type_name].append(full_path)
+                if col["kind"] == "path":
+                    for rp in self._extract_paths(cell_val):
+                        group["path_values"][col["key"]].append(self._join_path(self.base_path, rp))
+                elif not group["text_values"][col["key"]]:
+                    group["text_values"][col["key"]] = self._format_text(cell_val)
 
-        # 按分组插入行
-        for idx, desc in enumerate(group_order):
-            g = groups[desc]
-            is_odd = (idx % 2 == 1)
-
-            dx_paths = g["dx_paths"]
-            vk_paths = g["vk_paths"]
-            note = g["note"]
-
-            # 取第一个路径用于显示（截断），其余忽略
-            dx_display = self._truncate_path(dx_paths[0]) if dx_paths else ""
-            vk_display = self._truncate_path(vk_paths[0]) if vk_paths else ""
-
-            dx_exists = os.path.exists(dx_paths[0]) if dx_paths else False
-            vk_exists = os.path.exists(vk_paths[0]) if vk_paths else False
-
-            dx_status = "存在" if dx_exists else ("不存在" if dx_paths else "")
-            vk_status = "存在" if vk_exists else ("不存在" if vk_paths else "")
-
-            # 确定行标签颜色
-            if dx_paths and vk_paths:
-                if dx_exists and vk_exists:
-                    tag = "exists_odd" if is_odd else "exists"
-                elif not dx_exists and not vk_exists:
-                    tag = "notexist_odd" if is_odd else "notexist"
+        table_rows = []
+        for group_key in group_order:
+            group = groups[group_key]
+            cells = [{
+                "kind": "text",
+                "text": group["desc"],
+                "full_path": "",
+                "exists": None,
+            }]
+            for col in data_columns:
+                if col["kind"] == "path":
+                    paths = group["path_values"][col["key"]]
+                    full_path = paths[0] if paths else ""
+                    cells.append({
+                        "kind": "path",
+                        "text": full_path,
+                        "full_path": full_path,
+                        "exists": os.path.exists(full_path) if full_path else None,
+                    })
                 else:
-                    tag = "mixed_odd" if is_odd else "mixed"
-            elif dx_paths:
-                tag = "exists_odd" if is_odd and dx_exists else ("exists" if dx_exists else ("notexist_odd" if is_odd else "notexist"))
-            elif vk_paths:
-                tag = "exists_odd" if is_odd and vk_exists else ("exists" if vk_exists else ("notexist_odd" if is_odd else "notexist"))
-            else:
+                    cells.append({
+                        "kind": "text",
+                        "text": group["text_values"][col["key"]],
+                        "full_path": "",
+                        "exists": None,
+                    })
+            table_rows.append({"cells": cells})
+
+        return columns, table_rows
+
+    @staticmethod
+    def _build_columns(rows):
+        columns = [{"key": "desc", "header": "描述", "kind": "text", "source_col": 0}]
+        if len(rows) < 2:
+            return columns
+
+        header_row = rows[1]
+        used_keys = {"desc"}
+        for col_idx in range(1, len(header_row)):
+            header = str(header_row[col_idx].value or "").strip() if header_row[col_idx].value else ""
+            if not header:
                 continue
 
-            iid = self.tree.insert("", tk.END, values=(
-                desc, dx_display, vk_display, dx_status, vk_status
-            ), tags=(tag,))
+            normalized = header.upper()
+            if normalized in ("DX", "VK"):
+                kind = "path"
+                display_header = f"{normalized}路径"
+                base_key = normalized.lower()
+            else:
+                kind = "text"
+                display_header = header
+                base_key = f"text_{col_idx}"
 
-            # tooltip 显示完整路径 + 备注
-            tooltip_parts = []
-            if dx_paths:
-                tooltip_parts.append("DX: " + dx_paths[0])
-            if vk_paths:
-                tooltip_parts.append("VK: " + vk_paths[0])
-            if note:
-                tooltip_parts.append("备注: " + note)
-            self.tooltip_data[iid] = "\n".join(tooltip_parts) if tooltip_parts else note
+            key = base_key
+            suffix = 2
+            while key in used_keys:
+                key = f"{base_key}_{suffix}"
+                suffix += 1
+            used_keys.add(key)
 
-            # 记录完整路径用于双击
-            self.path_data.append({
-                "iid": iid,
-                "dx_path": dx_paths[0] if dx_paths else "",
-                "vk_path": vk_paths[0] if vk_paths else "",
+            columns.append({
+                "key": key,
+                "header": display_header,
+                "kind": kind,
+                "source_col": col_idx,
             })
 
-        wb.close()
-        self._save_config()
-        self._fit_desc_width()
+        return columns
 
-    def _fit_desc_width(self):
-        """根据内容自动调整描述列宽度，确保所有文字显示完整"""
-        font = ("Microsoft YaHei UI", 12)
-        tmp = tk.Label(self, font=font)
-        max_w = 60  # 最小宽度
-        for item in self.tree.get_children():
-            vals = self.tree.item(item, "values")
-            text = vals[0] if vals else ""
-            if text:
-                w = tmp.winfo_reqwidth()
-                tmp.config(text=text)
-                w = tmp.winfo_reqwidth()
-                if w > max_w:
-                    max_w = w
-        tmp.destroy()
-        self._desc_width = max_w + 20  # 加 padding
-        self.tree.column("desc", width=self._desc_width)
-        self._on_resize()
+    @staticmethod
+    def _row_has_content(row, columns):
+        for col in columns:
+            col_idx = col["source_col"]
+            if col_idx < len(row) and row[col_idx].value not in (None, ""):
+                return True
+        return False
 
     def _extract_paths(self, cell_val):
         lines = [p.strip() for p in cell_val.replace("\r\n", "\n").split("\n") if p.strip()]
@@ -323,57 +620,13 @@ class App(tk.Tk):
         return os.path.normpath(os.path.join(base, rel))
 
     @staticmethod
-    def _truncate_path(path, max_chars=120):
-        """超长路径才截断，保留尾部，tooltip仍显示完整路径"""
-        if not path or len(path) <= max_chars:
-            return path
-        return "……" + path[-(max_chars - 1):]
+    def _format_text(text):
+        return "  ".join(part.strip() for part in text.replace("\r\n", "\n").split("\n") if part.strip())
 
-    def _get_tooltip_text(self, row_id):
-        return self.tooltip_data.get(row_id, "")
-
-    def _on_resize(self, _event=None):
-        """窗口大小变化时，让dx_path和vk_path列平分剩余宽度"""
-        total = self.tree.winfo_width()
-        if total < 100:
-            return
-        desc_w = getattr(self, "_desc_width", 140)
-        fixed = desc_w + 70 + 70 + 10  # desc + dx_status + vk_status + padding
-        remaining = max(total - fixed, 300)
-        half = remaining // 2
-        self.tree.column("dx_path", width=half)
-        self.tree.column("vk_path", width=remaining - half)
-
-    def _on_double_click(self, event):
-        sel = self.tree.selection()
-        if not sel:
-            return
-        iid = sel[0]
-
-        # 根据点击的列判断打开DX还是VK路径
-        col = self.tree.identify_column(event.x)  # e.g. "#2"
-        col_idx = int(col.replace("#", "")) - 1  # 0-based
-
-        # 找到对应的path_data条目
-        path_entry = None
-        for entry in self.path_data:
-            if entry["iid"] == iid:
-                path_entry = entry
-                break
-
-        if not path_entry:
-            return
-
-        # 列索引: 0=desc, 1=dx_path, 2=vk_path, 3=dx_status, 4=vk_status
-        if col_idx == 1:
-            full_path = path_entry["dx_path"]
-        elif col_idx == 2:
-            full_path = path_entry["vk_path"]
-        else:
-            # 双击描述或状态列，优先打开DX，没有则VK
-            full_path = path_entry["dx_path"] or path_entry["vk_path"]
-
-        if not full_path:
+    @staticmethod
+    def _open_path(full_path):
+        if not os.path.exists(full_path):
+            messagebox.showinfo("提示", f"路径不存在：\n{full_path}")
             return
 
         if os.path.isfile(full_path):
@@ -381,15 +634,7 @@ class App(tk.Tk):
         elif os.path.isdir(full_path):
             os.startfile(full_path)
         else:
-            parent = os.path.dirname(full_path)
-            depth = 0
-            while parent and not os.path.isdir(parent) and depth < 10:
-                parent = os.path.dirname(parent)
-                depth += 1
-            if os.path.isdir(parent):
-                os.startfile(parent)
-            else:
-                messagebox.showinfo("提示", f"路径不存在，也无法找到上级目录：\n{full_path}")
+            messagebox.showinfo("提示", f"路径无法打开：\n{full_path}")
 
 
 if __name__ == "__main__":
