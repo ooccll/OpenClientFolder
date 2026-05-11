@@ -43,7 +43,7 @@ class PathTable(tk.Frame):
             self, height=self.HEADER_HEIGHT, highlightthickness=0,
             background="#F0F0F0"
         )
-        self.body_canvas = tk.Canvas(self, highlightthickness=0, background="white")
+        self.body_canvas = tk.Canvas(self, highlightthickness=0, background="white", takefocus=True)
         self.vbar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._yview)
         self.hbar = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._xview)
 
@@ -68,6 +68,10 @@ class PathTable(tk.Frame):
         self.body_canvas.bind("<Leave>", self._on_leave)
         self.body_canvas.bind("<MouseWheel>", self._on_mousewheel)
         self.body_canvas.bind("<Shift-MouseWheel>", self._on_shift_mousewheel)
+        self.body_canvas.bind("<Left>", lambda _event: self._move_selection(0, -1))
+        self.body_canvas.bind("<Right>", lambda _event: self._move_selection(0, 1))
+        self.body_canvas.bind("<Up>", lambda _event: self._move_selection(-1, 0))
+        self.body_canvas.bind("<Down>", lambda _event: self._move_selection(1, 0))
 
     def set_data(self, columns, rows):
         self._hide_selection_tip()
@@ -100,6 +104,23 @@ class PathTable(tk.Frame):
 
     def _on_shift_mousewheel(self, event):
         self._xview("scroll", int(-1 * (event.delta / 120)), "units")
+        return "break"
+
+    def _move_selection(self, row_delta, col_delta):
+        if not self.rows or not self.column_widths:
+            return "break"
+
+        if self.selected_cell is None:
+            row_idx, col_idx = 0, 0
+        else:
+            row_idx, col_idx = self.selected_cell
+            row_idx = max(0, min(len(self.rows) - 1, row_idx + row_delta))
+            col_idx = max(0, min(len(self.column_widths) - 1, col_idx + col_delta))
+
+        self.selected_cell = (row_idx, col_idx)
+        self._ensure_cell_visible(row_idx, col_idx)
+        self._draw_body()
+        self._update_selection_tip()
         return "break"
 
     def _on_click(self, event):
@@ -256,10 +277,9 @@ class PathTable(tk.Frame):
 
         y = 0
         for row_idx, row in enumerate(self.rows):
-            bg = "#E8F1FF" if self._is_selected_row(row_idx) else ("#F5F5F5" if row_idx % 2 else "white")
             self.body_canvas.create_rectangle(
                 0, y, total_width, y + self.ROW_HEIGHT,
-                fill=bg, outline="#E0E0E0"
+                fill="white", outline="#E0E0E0"
             )
 
             x = 0
@@ -283,9 +303,6 @@ class PathTable(tk.Frame):
             self._draw_cell_border(self.hover_cell, "#5BA7FF", 2)
         if self.selected_cell:
             self._draw_cell_border(self.selected_cell, "#0B5CAD", 3)
-
-    def _is_selected_row(self, row_idx):
-        return self.selected_cell is not None and self.selected_cell[0] == row_idx
 
     def _draw_cell_border(self, cell_pos, color, width):
         row_idx, col_idx = cell_pos
@@ -368,6 +385,32 @@ class PathTable(tk.Frame):
         x1 = sum(self.column_widths[:col_idx])
         y1 = row_idx * self.ROW_HEIGHT
         return (x1, y1, x1 + self.column_widths[col_idx], y1 + self.ROW_HEIGHT)
+
+    def _ensure_cell_visible(self, row_idx, col_idx):
+        x1, y1, x2, y2 = self._cell_canvas_rect(row_idx, col_idx)
+        view_x1 = self.body_canvas.canvasx(0)
+        view_y1 = self.body_canvas.canvasy(0)
+        view_w = max(self.body_canvas.winfo_width(), 1)
+        view_h = max(self.body_canvas.winfo_height(), 1)
+        view_x2 = view_x1 + view_w
+        view_y2 = view_y1 + view_h
+        total_w = max(sum(self.column_widths), view_w, 1)
+        total_h = max(len(self.rows) * self.ROW_HEIGHT, view_h, 1)
+
+        if x1 < view_x1:
+            self._xview("moveto", self._scroll_fraction(x1, total_w, view_w))
+        elif x2 > view_x2:
+            self._xview("moveto", self._scroll_fraction(x2 - view_w, total_w, view_w))
+
+        if y1 < view_y1:
+            self.body_canvas.yview_moveto(self._scroll_fraction(y1, total_h, view_h))
+        elif y2 > view_y2:
+            self.body_canvas.yview_moveto(self._scroll_fraction(y2 - view_h, total_h, view_h))
+
+    @staticmethod
+    def _scroll_fraction(offset, total, viewport):
+        max_offset = max(total - viewport, 1)
+        return max(0.0, min(1.0, offset / max_offset))
 
     def _is_rect_visible(self, rect):
         x1, y1, x2, y2 = rect
