@@ -194,24 +194,29 @@ class PathTable(tk.Frame):
     def _calculate_column_widths(self):
         widths = []
         min_widths = []
+        full_widths = []
         text_indices = []
         path_indices = []
         for col_idx, col in enumerate(self.columns):
             kind = col.get("kind")
+            full_width = self._full_column_width(col_idx, col["header"])
             header_width = self.header_font.measure(col["header"]) + self.PAD_X * 2
             if kind == "path":
                 widths.append(max(self.PATH_PREFERRED_WIDTH, header_width))
                 min_widths.append(max(self.PATH_MIN_WIDTH, header_width))
+                full_widths.append(max(full_width, header_width))
                 path_indices.append(col_idx)
             elif col.get("key") == "desc":
-                preferred_width = self._preferred_text_column_width(col_idx, header_width)
+                preferred_width = min(full_width, self.TEXT_MAX_WIDTH)
                 widths.append(preferred_width)
                 min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
+                full_widths.append(full_width)
                 text_indices.append(col_idx)
             else:
-                preferred_width = self._preferred_text_column_width(col_idx, header_width)
+                preferred_width = min(full_width, self.TEXT_MAX_WIDTH)
                 widths.append(preferred_width)
                 min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
+                full_widths.append(full_width)
                 text_indices.append(col_idx)
 
         viewport_width = max(self.body_canvas.winfo_width(), 1)
@@ -221,26 +226,34 @@ class PathTable(tk.Frame):
             deficit = self._shrink_widths(widths, min_widths, text_indices, deficit)
             self._shrink_widths(widths, min_widths, path_indices, deficit)
         elif delta > 0 and widths:
-            extra_indices = [idx for idx in range(len(widths)) if idx not in text_indices] or list(range(len(widths)))
-            self._distribute_extra_width(widths, extra_indices, delta)
+            self._distribute_extra_width(widths, full_widths, delta)
 
         self.column_widths = widths
 
-    def _preferred_text_column_width(self, col_idx, header_width):
-        max_width = header_width
+    def _full_column_width(self, col_idx, header):
+        max_width = self.header_font.measure(header) + self.PAD_X * 2
         for row in self.rows:
             max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
-        return min(max_width, self.TEXT_MAX_WIDTH)
+        return max_width
 
     @staticmethod
-    def _distribute_extra_width(widths, indices, extra_width):
-        if not indices or extra_width <= 0:
-            return
+    def _distribute_extra_width(widths, full_widths, extra_width):
+        while extra_width > 0:
+            expandable = [idx for idx, width in enumerate(widths) if width < full_widths[idx]]
+            if not expandable:
+                break
 
-        add = extra_width // len(indices)
-        for idx in indices:
-            widths[idx] += add
-        widths[indices[-1]] += extra_width - add * len(indices)
+            share = max(1, (extra_width + len(expandable) - 1) // len(expandable))
+            changed = 0
+            for idx in expandable:
+                grow = min(full_widths[idx] - widths[idx], share)
+                widths[idx] += grow
+                extra_width -= grow
+                changed += grow
+                if extra_width <= 0:
+                    break
+            if changed == 0:
+                break
 
     @staticmethod
     def _shrink_widths(widths, min_widths, indices, deficit):
