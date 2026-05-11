@@ -65,6 +65,8 @@ class PathTable(tk.Frame):
         self.dragging_column = None
         self.drag_start_x = 0
         self.drag_start_width = 0
+        self.vbar_visible = True
+        self.hbar_visible = True
 
         self.body_font = tkfont.Font(family="Microsoft YaHei UI", size=12)
         self.header_font = tkfont.Font(family="Microsoft YaHei UI", size=12, weight="bold")
@@ -285,6 +287,41 @@ class PathTable(tk.Frame):
         self._calculate_column_widths()
         self._draw_header()
         self._draw_body()
+        self._update_scrollbars()
+
+    def _update_scrollbars(self):
+        content_width = sum(self.column_widths)
+        content_height = len(self.rows) * self.ROW_HEIGHT
+        viewport_width = max(self.body_canvas.winfo_width(), 1)
+        viewport_height = max(self.body_canvas.winfo_height(), 1)
+        if viewport_width <= 1 or viewport_height <= 1:
+            return
+
+        need_hbar = content_width > viewport_width + 1
+        need_vbar = content_height > viewport_height + 1
+        changed = False
+
+        if need_vbar != self.vbar_visible:
+            if need_vbar:
+                self.vbar.grid(row=1, column=1, sticky="ns")
+            else:
+                self.vbar.grid_remove()
+                self.body_canvas.yview_moveto(0)
+            self.vbar_visible = need_vbar
+            changed = True
+
+        if need_hbar != self.hbar_visible:
+            if need_hbar:
+                self.hbar.grid(row=2, column=0, sticky="ew")
+            else:
+                self.hbar.grid_remove()
+                self.header_canvas.xview_moveto(0)
+                self.body_canvas.xview_moveto(0)
+            self.hbar_visible = need_hbar
+            changed = True
+
+        if changed:
+            self.after_idle(self._redraw)
 
     def _calculate_column_widths(self):
         widths = []
