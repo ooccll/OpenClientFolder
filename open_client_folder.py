@@ -14,11 +14,30 @@ else:
     _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(_APP_DIR, "config.json")
 
+UI = {
+    "window_bg": "#F6F8FB",
+    "panel_bg": "#FFFFFF",
+    "header_bg": "#EAF1F8",
+    "header_border": "#D7DEE8",
+    "grid": "#E3E8F0",
+    "text": "#1F2937",
+    "muted_text": "#475569",
+    "selected_row": "#DCEBFF",
+    "hover_border": "#4D9CFF",
+    "selected_border": "#0B5CAD",
+    "path_exists": "#1F8A3B",
+    "path_missing": "#C62828",
+    "accent": "#1D64D8",
+    "accent_hover": "#0B5CAD",
+    "tip_bg": "#FFFBEA",
+    "tip_border": "#D8C66A",
+}
+
 
 class PathTable(tk.Frame):
-    HEADER_HEIGHT = 34
-    ROW_HEIGHT = 30
-    PAD_X = 8
+    HEADER_HEIGHT = 36
+    ROW_HEIGHT = 31
+    PAD_X = 10
     DESC_MIN_WIDTH = 100
     TEXT_MIN_WIDTH = 160
     TEXT_MAX_WIDTH = 340
@@ -27,7 +46,13 @@ class PathTable(tk.Frame):
     HEADER_RESIZE_HITBOX = 5
 
     def __init__(self, master, open_path_callback):
-        super().__init__(master)
+        super().__init__(
+            master,
+            background=UI["panel_bg"],
+            highlightbackground=UI["header_border"],
+            highlightthickness=1,
+            bd=0,
+        )
         self.open_path_callback = open_path_callback
         self.columns = []
         self.rows = []
@@ -46,9 +71,11 @@ class PathTable(tk.Frame):
 
         self.header_canvas = tk.Canvas(
             self, height=self.HEADER_HEIGHT, highlightthickness=0,
-            background="#F0F0F0"
+            background=UI["header_bg"]
         )
-        self.body_canvas = tk.Canvas(self, highlightthickness=0, background="white", takefocus=True)
+        self.body_canvas = tk.Canvas(
+            self, highlightthickness=0, background=UI["panel_bg"], takefocus=True
+        )
         self.vbar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._yview)
         self.hbar = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self._xview)
 
@@ -372,12 +399,12 @@ class PathTable(tk.Frame):
         for col, width in zip(self.columns, self.column_widths):
             self.header_canvas.create_rectangle(
                 x, 0, x + width, self.HEADER_HEIGHT,
-                fill="#F0F0F0", outline="#D0D0D0"
+                fill=UI["header_bg"], outline=UI["header_border"]
             )
             text = self._ellipsize(col["header"], width - self.PAD_X * 2, self.header_font)
             self.header_canvas.create_text(
                 x + self.PAD_X, self.HEADER_HEIGHT // 2,
-                text=text, anchor="w", fill="#222222", font=self.header_font
+                text=text, anchor="w", fill=UI["text"], font=self.header_font
             )
             x += width
 
@@ -389,15 +416,15 @@ class PathTable(tk.Frame):
 
         y = 0
         for row_idx, row in enumerate(self.rows):
-            bg = "#E8F1FF" if self.selected_cell and self.selected_cell[0] == row_idx else "white"
+            bg = UI["selected_row"] if self.selected_cell and self.selected_cell[0] == row_idx else UI["panel_bg"]
             self.body_canvas.create_rectangle(
                 0, y, total_width, y + self.ROW_HEIGHT,
-                fill=bg, outline="#E0E0E0"
+                fill=bg, outline=UI["grid"]
             )
 
             x = 0
             for col_idx, (cell, width) in enumerate(zip(row["cells"], self.column_widths)):
-                self.body_canvas.create_line(x, y, x, y + self.ROW_HEIGHT, fill="#E0E0E0")
+                self.body_canvas.create_line(x, y, x, y + self.ROW_HEIGHT, fill=UI["grid"])
                 fill = self._cell_color(cell)
                 text = self._ellipsize(
                     cell.get("text", ""),
@@ -409,13 +436,13 @@ class PathTable(tk.Frame):
                     text=text, anchor="w", fill=fill, font=self.body_font
                 )
                 x += width
-            self.body_canvas.create_line(x, y, x, y + self.ROW_HEIGHT, fill="#E0E0E0")
+            self.body_canvas.create_line(x, y, x, y + self.ROW_HEIGHT, fill=UI["grid"])
             y += self.ROW_HEIGHT
 
         if self.hover_cell and self.hover_cell != self.selected_cell:
-            self._draw_cell_border(self.hover_cell, "#5BA7FF", 2)
+            self._draw_cell_border(self.hover_cell, UI["hover_border"], 2)
         if self.selected_cell:
-            self._draw_cell_border(self.selected_cell, "#0B5CAD", 3)
+            self._draw_cell_border(self.selected_cell, UI["selected_border"], 3)
 
     def _draw_cell_border(self, cell_pos, color, width):
         row_idx, col_idx = cell_pos
@@ -468,18 +495,19 @@ class PathTable(tk.Frame):
             self.selection_tip = tk.Toplevel(self.body_canvas)
             self.selection_tip.wm_overrideredirect(True)
             self.selection_tip.attributes("-topmost", True)
+            self.selection_tip.configure(background=UI["tip_border"])
             self.selection_tip_label = tk.Label(
                 self.selection_tip,
                 justify=tk.LEFT,
-                background="#FFFFE8",
-                foreground="#222222",
-                relief=tk.SOLID,
-                borderwidth=1,
+                background=UI["tip_bg"],
+                foreground=UI["text"],
+                relief=tk.FLAT,
+                borderwidth=0,
                 font=("Microsoft YaHei UI", 12),
-                padx=8,
-                pady=5,
+                padx=10,
+                pady=6,
             )
-            self.selection_tip_label.pack()
+            self.selection_tip_label.pack(padx=1, pady=1)
 
         self.selection_tip_label.configure(
             text=text,
@@ -536,8 +564,8 @@ class PathTable(tk.Frame):
     @staticmethod
     def _cell_color(cell):
         if cell.get("kind") != "path" or not cell.get("full_path"):
-            return "#222222"
-        return "#228B22" if cell.get("exists") else "#CC0000"
+            return UI["text"]
+        return UI["path_exists"] if cell.get("exists") else UI["path_missing"]
 
     @staticmethod
     def _ellipsize(text, max_width, font, tail=False):
@@ -568,9 +596,11 @@ class App(tk.Tk):
         super().__init__()
         self.title("路径查看器 - xlsx路径解析与打开")
         self.minsize(800, 400)
+        self.configure(background=UI["window_bg"])
 
         self.base_path = ""
 
+        self._init_styles()
         self._build_ui()
         self._load_config()
 
@@ -581,19 +611,96 @@ class App(tk.Tk):
         y = (self.winfo_screenheight() - h) // 2
         self.geometry(f"{w}x{h}+{x}+{y}")
 
+    def _init_styles(self):
+        self.option_add("*Font", ("Microsoft YaHei UI", 10))
+        self.style = ttk.Style(self)
+        if "clam" in self.style.theme_names():
+            self.style.theme_use("clam")
+
+        self.style.configure(".", font=("Microsoft YaHei UI", 10))
+        self.style.configure("Toolbar.TFrame", background=UI["window_bg"])
+        self.style.configure("Toolbar.TLabel", background=UI["panel_bg"], foreground=UI["muted_text"])
+        self.style.configure(
+            "Path.TEntry",
+            fieldbackground=UI["panel_bg"],
+            foreground=UI["text"],
+            bordercolor=UI["header_border"],
+            lightcolor=UI["header_border"],
+            darkcolor=UI["header_border"],
+            padding=(8, 5),
+        )
+        self.style.configure(
+            "Toolbar.TButton",
+            background=UI["panel_bg"],
+            foreground=UI["text"],
+            bordercolor=UI["header_border"],
+            lightcolor=UI["header_border"],
+            darkcolor=UI["header_border"],
+            padding=(12, 6),
+        )
+        self.style.map(
+            "Toolbar.TButton",
+            background=[("active", "#F2F6FC"), ("pressed", "#EAF1F8")],
+            bordercolor=[("active", UI["accent"])],
+        )
+        self.style.configure(
+            "Accent.TButton",
+            background=UI["accent"],
+            foreground="#FFFFFF",
+            bordercolor=UI["accent"],
+            lightcolor=UI["accent"],
+            darkcolor=UI["accent"],
+            padding=(14, 6),
+        )
+        self.style.map(
+            "Accent.TButton",
+            background=[("active", UI["accent_hover"]), ("pressed", UI["accent_hover"])],
+            foreground=[("disabled", "#E5E7EB")],
+        )
+        self.style.configure(
+            "Vertical.TScrollbar",
+            background="#DDE5EF",
+            troughcolor=UI["window_bg"],
+            bordercolor=UI["window_bg"],
+            arrowcolor=UI["muted_text"],
+        )
+        self.style.configure(
+            "Horizontal.TScrollbar",
+            background="#DDE5EF",
+            troughcolor=UI["window_bg"],
+            bordercolor=UI["window_bg"],
+            arrowcolor=UI["muted_text"],
+        )
+
     def _build_ui(self):
-        top = ttk.Frame(self, padding=6)
+        top = ttk.Frame(self, padding=(10, 10, 10, 8), style="Toolbar.TFrame")
         top.pack(fill=tk.X)
 
-        ttk.Label(top, text="xlsx文件：").pack(side=tk.LEFT)
+        toolbar = tk.Frame(
+            top,
+            background=UI["panel_bg"],
+            highlightbackground=UI["header_border"],
+            highlightthickness=1,
+            bd=0,
+        )
+        toolbar.pack(fill=tk.X)
+        toolbar.columnconfigure(1, weight=1)
+
+        ttk.Label(toolbar, text="Excel 文件：", style="Toolbar.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(12, 8), pady=9
+        )
         self.path_var = tk.StringVar(value="")
-        self.entry = ttk.Entry(top, textvariable=self.path_var, width=70)
-        self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
-        ttk.Button(top, text="浏览...", command=self._browse).pack(side=tk.LEFT, padx=2)
-        ttk.Button(top, text="加载", command=self._load).pack(side=tk.LEFT, padx=2)
+        self.entry = ttk.Entry(toolbar, textvariable=self.path_var, width=70, style="Path.TEntry")
+        self.entry.grid(row=0, column=1, sticky="ew", pady=9)
+        ttk.Button(toolbar, text="浏览...", command=self._browse, style="Toolbar.TButton").grid(
+            row=0, column=2, padx=(8, 6), pady=9
+        )
+        ttk.Button(toolbar, text="加载", command=self._load, style="Accent.TButton").grid(
+            row=0, column=3, padx=(0, 12), pady=9
+        )
 
         self.table = PathTable(self, self._open_path)
-        self.table.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+        self.table.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
 
     def _load_config(self):
         if os.path.isfile(CONFIG_FILE):
