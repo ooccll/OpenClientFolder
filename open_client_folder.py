@@ -213,8 +213,9 @@ class PathTable(tk.Frame):
                 max_width = header_width
                 for row in self.rows:
                     max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
-                widths.append(max(self.TEXT_MIN_WIDTH, min(max_width, self.TEXT_MAX_WIDTH)))
-                min_widths.append(max(self.TEXT_MIN_WIDTH, header_width))
+                preferred_width = min(max_width, self.TEXT_MAX_WIDTH)
+                widths.append(preferred_width)
+                min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
                 text_indices.append(col_idx)
 
         viewport_width = max(self.body_canvas.winfo_width(), 1)
@@ -224,12 +225,20 @@ class PathTable(tk.Frame):
             deficit = self._shrink_widths(widths, min_widths, text_indices, deficit)
             self._shrink_widths(widths, min_widths, path_indices, deficit)
         elif delta > 0 and widths:
-            add = delta // len(widths)
-            for idx in range(len(widths)):
-                widths[idx] += add
-            widths[-1] += delta - add * len(widths)
+            extra_indices = [idx for idx in range(len(widths)) if idx not in text_indices] or list(range(len(widths)))
+            self._distribute_extra_width(widths, extra_indices, delta)
 
         self.column_widths = widths
+
+    @staticmethod
+    def _distribute_extra_width(widths, indices, extra_width):
+        if not indices or extra_width <= 0:
+            return
+
+        add = extra_width // len(indices)
+        for idx in indices:
+            widths[idx] += add
+        widths[indices[-1]] += extra_width - add * len(indices)
 
     @staticmethod
     def _shrink_widths(widths, min_widths, indices, deficit):
