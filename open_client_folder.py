@@ -108,8 +108,10 @@ class PathTable(tk.Frame):
         self.body_canvas.focus_set()
         if row_idx is None or col_idx is None:
             self.selected_cell = None
+            self.hover_cell = None
         else:
             self.selected_cell = (row_idx, col_idx)
+            self.hover_cell = self.selected_cell
         self._draw_body()
         self._update_selection_tip()
 
@@ -120,6 +122,7 @@ class PathTable(tk.Frame):
             return
 
         self.selected_cell = (row_idx, col_idx)
+        self.hover_cell = self.selected_cell
         self._draw_body()
         self._update_selection_tip()
 
@@ -138,11 +141,13 @@ class PathTable(tk.Frame):
         if hover_cell != self.hover_cell:
             self.hover_cell = hover_cell
             self._draw_body()
+            self._update_selection_tip()
 
     def _on_leave(self, _event):
         if self.hover_cell is not None:
             self.hover_cell = None
             self._draw_body()
+        self._hide_selection_tip()
 
     def _row_at(self, y):
         canvas_y = self.body_canvas.canvasy(y)
@@ -300,6 +305,9 @@ class PathTable(tk.Frame):
 
     def _update_selection_tip(self):
         if not self.selected_cell:
+            self._hide_selection_tip()
+            return
+        if self.hover_cell != self.selected_cell:
             self._hide_selection_tip()
             return
 
