@@ -277,9 +277,10 @@ class PathTable(tk.Frame):
 
         y = 0
         for row_idx, row in enumerate(self.rows):
+            bg = "#E8F1FF" if self.selected_cell and self.selected_cell[0] == row_idx else "white"
             self.body_canvas.create_rectangle(
                 0, y, total_width, y + self.ROW_HEIGHT,
-                fill="white", outline="#E0E0E0"
+                fill=bg, outline="#E0E0E0"
             )
 
             x = 0
