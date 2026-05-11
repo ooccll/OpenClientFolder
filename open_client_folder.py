@@ -204,16 +204,12 @@ class PathTable(tk.Frame):
                 min_widths.append(max(self.PATH_MIN_WIDTH, header_width))
                 path_indices.append(col_idx)
             elif col.get("key") == "desc":
-                max_width = header_width
-                for row in self.rows:
-                    max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
-                widths.append(max(self.DESC_MIN_WIDTH, max_width))
-                min_widths.append(self.DESC_MIN_WIDTH)
+                preferred_width = self._preferred_text_column_width(col_idx, header_width)
+                widths.append(preferred_width)
+                min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
+                text_indices.append(col_idx)
             else:
-                max_width = header_width
-                for row in self.rows:
-                    max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
-                preferred_width = min(max_width, self.TEXT_MAX_WIDTH)
+                preferred_width = self._preferred_text_column_width(col_idx, header_width)
                 widths.append(preferred_width)
                 min_widths.append(min(preferred_width, self.TEXT_MIN_WIDTH))
                 text_indices.append(col_idx)
@@ -229,6 +225,12 @@ class PathTable(tk.Frame):
             self._distribute_extra_width(widths, extra_indices, delta)
 
         self.column_widths = widths
+
+    def _preferred_text_column_width(self, col_idx, header_width):
+        max_width = header_width
+        for row in self.rows:
+            max_width = max(max_width, self.body_font.measure(row["cells"][col_idx]["text"]) + self.PAD_X * 2)
+        return min(max_width, self.TEXT_MAX_WIDTH)
 
     @staticmethod
     def _distribute_extra_width(widths, indices, extra_width):
